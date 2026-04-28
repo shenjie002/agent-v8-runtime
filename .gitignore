@@ -1,0 +1,10 @@
+node_modules/
+dist/
+sandbox_project/
+sandbox_test/
+.test-sandbox/
+*.js.map
+.env
+.env.*
+.DS_Store
+*.log

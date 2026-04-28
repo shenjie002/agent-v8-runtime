@@ -1,0 +1,7 @@
+src/
+tsconfig.json
+.test-sandbox/
+sandbox_project/
+sandbox_test/
+*.ts
+!dist/**/*.d.ts

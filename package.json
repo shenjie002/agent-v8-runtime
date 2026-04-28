@@ -1,0 +1,56 @@
+{
+  "name": "agent-v8-runtime",
+  "version": "0.2.0",
+  "description": "Agent V8 Runtime - 动态 Skill JIT 注入引擎，让 Agent 在运行时按需加载经验",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "agent-v8": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "dev": "ts-node src/cli.ts",
+    "demo": "node dist/cli.js demo",
+    "test": "node --test dist/__tests__/*.test.js",
+    "test:build": "npm run build && npm test",
+    "clean": "rm -rf dist sandbox_project .test-sandbox",
+    "prepublishOnly": "npm run test:build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shenjie002/agent-v8-runtime.git"
+  },
+  "homepage": "https://github.com/shenjie002/agent-v8-runtime#readme",
+  "bugs": {
+    "url": "https://github.com/shenjie002/agent-v8-runtime/issues"
+  },
+  "author": "shenjie002",
+  "license": "SEE LICENSE IN LICENSE",
+  "keywords": [
+    "agent",
+    "runtime",
+    "llm",
+    "skill",
+    "jit",
+    "ai",
+    "v8",
+    "middleware",
+    "openai",
+    "anthropic"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist/",
+    "skills/",
+    "LICENSE",
+    "README.md"
+  ],
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "ts-node": "^10.9.0",
+    "@types/node": "^20.0.0"
+  }
+}
