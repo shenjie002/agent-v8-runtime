@@ -11,6 +11,7 @@ const DEFAULT_CONFIG: RuntimeConfig = {
   llm: { provider: "mock" },
   maxContextRounds: 10,
   maxRetries: 10,
+  maxHotMessages: 8,
   logLevel: "info",
 };
 
@@ -21,7 +22,6 @@ const DEFAULT_CONFIG: RuntimeConfig = {
 export function loadConfig(overrides?: Partial<RuntimeConfig>): RuntimeConfig {
   let fileConfig: Partial<RuntimeConfig> = {};
 
-  // 1. 尝试读取配置文件
   const configPaths = [
     path.join(process.cwd(), "agent-v8.config.json"),
     path.join(process.cwd(), ".agent-v8rc.json"),
@@ -35,7 +35,6 @@ export function loadConfig(overrides?: Partial<RuntimeConfig>): RuntimeConfig {
     }
   }
 
-  // 2. 环境变量
   const envConfig: Partial<RuntimeConfig> = {};
   const envLlm: Partial<LlmConfig> = {};
 
@@ -61,7 +60,6 @@ export function loadConfig(overrides?: Partial<RuntimeConfig>): RuntimeConfig {
     envConfig.maxRetries = parseInt(process.env.AGENT_V8_MAX_RETRIES, 10);
   }
 
-  // 3. 合并：默认 < 文件 < 环境变量 < CLI 参数
   const merged: RuntimeConfig = {
     ...DEFAULT_CONFIG,
     ...fileConfig,
@@ -75,7 +73,6 @@ export function loadConfig(overrides?: Partial<RuntimeConfig>): RuntimeConfig {
     },
   };
 
-  // workDir 默认 cwd
   if (!merged.workDir) {
     merged.workDir = process.cwd();
   }

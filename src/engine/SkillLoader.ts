@@ -6,6 +6,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { Skill, SkillMeta, ASTState } from "../types";
+import { StateEngine } from "../runtime/StateEngine";
 import { getLogger } from "../utils/Logger";
 
 /**
@@ -24,10 +25,12 @@ export class SkillLoader {
   private cache: Map<string, Skill> = new Map();
   private registry: SkillMeta[] = [];
   private indexed: boolean = false;
+  private stateEngine: StateEngine;
   private log = getLogger();
 
   constructor(skillsPath?: string) {
     this.skillsPath = skillsPath || path.join(process.cwd(), "skills");
+    this.stateEngine = new StateEngine();
   }
 
   /**
@@ -116,34 +119,7 @@ export class SkillLoader {
   public analyzeState(input: string): ASTState {
     this.indexSkills();
 
-    const requiredSkillKeys: string[] = [];
-    let intent: ASTState["intent"] = "coding";
-    const inputLower = input.toLowerCase();
-
-    // 遍历所有已注册的 Skill，检查 trigger 是否命中
-    for (const meta of this.registry) {
-      for (const trigger of meta.triggers) {
-        if (inputLower.includes(trigger.toLowerCase())) {
-          requiredSkillKeys.push(meta.key);
-          break;
-        }
-      }
-    }
-
-    // 意图推断
-    if (inputLower.includes("error") || inputLower.includes("failed") || inputLower.includes("exitcode: 1")) {
-      intent = "debugging";
-    } else if (inputLower.includes("设计") || inputLower.includes("架构") || inputLower.includes("design")) {
-      intent = "architecting";
-    } else if (inputLower.includes("review") || inputLower.includes("审查")) {
-      intent = "reviewing";
-    }
-
-    return {
-      intent,
-      requiredSkillKeys: Array.from(new Set(requiredSkillKeys)), // 去重
-      errorLog: intent === "debugging" ? input : undefined,
-    };
+    return this.stateEngine.analyze(input, this.registry);
   }
 
   /**

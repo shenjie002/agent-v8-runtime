@@ -12,6 +12,12 @@ export { LlmAdapter } from "./engine/LlmAdapter";
 export { FileExecutor } from "./tools/FileExecutor";
 export { EventBus } from "./engine/EventBus";
 
+// Runtime kernel layers
+export { StateEngine } from "./runtime/StateEngine";
+export { SkillRuntime } from "./runtime/SkillRuntime";
+export { ContextManager } from "./runtime/ContextManager";
+export { AcceptanceEngine } from "./runtime/AcceptanceEngine";
+
 // Middleware (integration mode)
 export { createV8Middleware, V8MiddlewareImpl } from "./middleware/V8Middleware";
 export type { V8Middleware, MiddlewareConfig } from "./middleware/V8Middleware";

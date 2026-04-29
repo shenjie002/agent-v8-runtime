@@ -5,9 +5,21 @@ export interface Message {
 }
 
 // ===== 状态解析 =====
+export type RuntimeIntent = "coding" | "debugging" | "architecting" | "reviewing" | "accepting" | "done";
+
+export type RuntimePhase = "coding" | "debugging" | "architecting" | "reviewing" | "accepting" | "recovering" | "done";
+
+export type FailureType = "compile" | "test" | "runtime" | "unknown";
+
+export type SkillActivationStatus = "active" | "cooling" | "retired";
+
 export interface ASTState {
-  intent: "coding" | "debugging" | "architecting" | "reviewing" | "done";
+  intent: RuntimeIntent;
+  phase: RuntimePhase;
   errorLog?: string;
+  failureType?: FailureType;
+  taskSignals: string[];
+  confidence: number;
   requiredSkillKeys: string[];
 }
 
@@ -23,6 +35,18 @@ export interface SkillMeta {
 export interface Skill {
   meta: SkillMeta;
   content: string;          // SOP 正文
+}
+
+export interface SkillActivation {
+  key: string;
+  priority: number;
+  score: number;
+  status: SkillActivationStatus;
+  activations: number;
+  successes: number;
+  failures: number;
+  lastActivatedAt?: string;
+  lastOutcome?: "success" | "failure";
 }
 
 // ===== LLM 动作 =====
@@ -58,9 +82,27 @@ export interface RuntimeConfig {
   skillsPath?: string;
   maxContextRounds: number;
   maxRetries: number;
+  maxHotMessages?: number;
   workDir?: string;
   logLevel?: "debug" | "info" | "warn" | "error";
   systemPrompt?: string;
+}
+
+export interface ContextSnapshot {
+  hotMessages: Message[];
+  summary?: string;
+  coldMessagesCount: number;
+  totalMessages: number;
+}
+
+export interface ContextManagerConfig {
+  maxHotMessages?: number;
+}
+
+export interface AcceptanceResult {
+  done: boolean;
+  passed: boolean;
+  reasons: string[];
 }
 
 // ===== 引擎事件 =====
@@ -69,9 +111,12 @@ export type EngineEvent =
   | "round:start"
   | "round:end"
   | "skill:loaded"
+  | "skill:activated"
   | "action:before"
   | "action:after"
   | "gc:run"
+  | "context:compacted"
+  | "acceptance:checked"
   | "task:complete"
   | "task:failed";
 
@@ -83,6 +128,8 @@ export interface EngineEventData {
   result?: ActionResult;
   skills?: Skill[];
   response?: LlmResponse;
+  acceptance?: AcceptanceResult;
+  summary?: string;
   error?: string;
 }
 

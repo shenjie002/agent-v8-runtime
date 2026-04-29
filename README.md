@@ -2,133 +2,230 @@
 
 [![License: Dual](https://img.shields.io/badge/License-MIT%20%2B%20Pro-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D18-green.svg)](https://nodejs.org)
-[![Tests](https://img.shields.io/badge/Tests-30%20passed-brightgreen.svg)](#运行测试)
+[![Tests](https://img.shields.io/badge/Tests-40%20passed-brightgreen.svg)](#testing)
 
-动态 Skill JIT 注入引擎 — 让 Agent 在运行时按需加载经验，而不是把所有 SOP 塞进 system prompt。
+Languages: English | [简体中文](./README.zh-CN.md)
 
-## 核心思想
+Agent V8 Runtime is a dynamic Skill JIT injection engine and agent runtime kernel.
+Instead of stuffing every SOP into one giant system prompt, it activates the right skills at runtime, manages context as a first-class resource, and decides completion through acceptance checks.
 
-借鉴 V8 引擎的设计理念：
+## Current Positioning
 
-| V8 引擎 | Agent V8 Runtime |
-|---------|-----------------|
-| JS 源码 → AST | 用户输入 → 意图解析 |
-| JIT 编译热点函数 | JIT 加载匹配的 Skill |
-| GC 回收内存 | Context GC 压缩对话历史 |
-| Event Loop | 执行→反馈→重试 闭环 |
+The project has evolved from a demo runner into a layered runtime architecture:
 
-## 快速开始
+- StateEngine: identifies intent, phase, failure type, and task signals
+- SkillRuntime: activates, ranks, scores, and tracks skills
+- ContextManager: manages hot context, cold context, and summary compaction
+- AcceptanceEngine: gates completion so the model cannot finish just by saying "done"
+- V8Runtime: standalone orchestration runner / demo executor
+- V8Middleware: runtime layer for embedding into existing agent hosts
+
+## Core Idea
+
+Inspired by V8 engine design:
+
+| V8 Engine | Agent V8 Runtime |
+|-----------|------------------|
+| JS source → AST | User input → StateEngine |
+| JIT compile hot functions | Activate matching skills just-in-time |
+| GC reclaims memory | ContextManager compacts stale context |
+| Event loop | Execute → feedback → acceptance → continue/finish |
+
+## Quick Start
 
 ```bash
 npm install agent-v8-runtime
 
-# 或者克隆仓库
+# or clone the repo
 git clone https://github.com/shenjie002/agent-v8-runtime.git
 cd agent-v8-runtime
 npm install && npm run build
 ```
 
-### 独立运行（CLI）
+## How to Use This Project
+
+There are 3 common ways to use Agent V8 Runtime.
+
+### 1. Use it as a standalone demo runner
+
+Best for:
+- demonstrating the runtime loop
+- validating skill injection / context compaction / acceptance gates locally
+- building a minimal runnable example
 
 ```bash
-# Mock 模式 demo（无需 API Key）
+# mock demo, no API key required
 npm run demo
 
-# 交互模式
+# interactive mode
 node dist/cli.js chat
 
-# 单次任务
-node dist/cli.js run "帮我创建一个 Node.js 项目"
+# one-shot task
+node dist/cli.js run "Create a Node.js project for me"
 ```
 
-### 集成到现有框架（3 行代码）
+In this mode, `V8Runtime` handles:
+- state recognition
+- skill activation
+- context management
+- LLM calls
+- action execution
+- acceptance decisions
 
-```typescript
+### 2. Use it as middleware inside an existing agent framework
+
+Best for:
+- Hermes
+- OpenClaw
+- LangChain / LangGraph
+- custom agent loops
+- any host that already has LLM and tool execution capabilities
+
+You do not need to replace the host framework's LLM or tool stack. Just hook V8 Runtime into the right lifecycle points.
+
+```ts
 import { createAdapter } from "agent-v8-runtime";
 
 const v8 = createAdapter({ skillsPath: "./skills" });
 
-// 在你的 Agent Loop 中：
-const enhanced = v8.enhanceMessages(messages);       // LLM 调用前：注入 Skill
-const response = await yourLlm.call(enhanced);        // 用你自己的 LLM
-v8.onLlmResponse(response);                          // LLM 返回后：更新状态
-v8.onToolResult("terminal", toolOutput);              // 工具执行后：反馈结果
+const enhanced = v8.enhanceMessages(messages);   // before LLM: inject skills / compact context
+const response = await yourLlm.call(enhanced);   // keep using the host LLM
+v8.onLlmResponse(response);                      // after LLM: update runtime state
+v8.onToolResult("terminal", toolOutput);       // after tool execution: feed results back
 ```
 
-## 接入真实 LLM
+In this mode, the project acts as a runtime layer, not a replacement for the host.
+
+### 3. Use the runtime kernel components directly
+
+Best for:
+- building your own agent runtime
+- reusing only one subsystem
+- composing State / Skill / Context / Acceptance independently
+
+```ts
+import {
+  StateEngine,
+  SkillRuntime,
+  ContextManager,
+  AcceptanceEngine,
+  SkillLoader,
+} from "agent-v8-runtime";
+
+const loader = new SkillLoader("./skills");
+const stateEngine = new StateEngine();
+const skillRuntime = new SkillRuntime(loader);
+const contextManager = new ContextManager({ maxHotMessages: 6 });
+const acceptanceEngine = new AcceptanceEngine();
+
+const state = stateEngine.analyze("npm test failed", loader.getRegistry());
+const skills = skillRuntime.activateForState(state);
+contextManager.addMessage({ role: "user", content: "Fix the failing tests" });
+const messages = contextManager.buildMessages();
+```
+
+In this mode, you use it as a runtime kernel library.
+
+## Connect a Real LLM
 
 ```bash
 # OpenAI
-export OPENAI_API_KEY=sk-xxx
+export OPENAI_API_KEY=***
 export AGENT_V8_PROVIDER=openai
 
 # Anthropic
-export ANTHROPIC_API_KEY=sk-ant-xxx
+export ANTHROPIC_API_KEY=***
 export AGENT_V8_PROVIDER=anthropic
 ```
 
-## 添加自定义 Skill
+## Add a Custom Skill
 
-在 `skills/` 目录下创建 `.md` 文件：
+Create a `.md` file under `skills/`:
 
 ```markdown
 ---
-name: 我的自定义规范
-triggers: [关键词1, 关键词2, keyword3]
+name: My Custom SOP
+triggers: [keyword1, keyword2, keyword3]
 priority: 5
 ---
 
-# SOP 正文
-1. 第一步...
-2. 第二步...
+# SOP Body
+1. First step...
+2. Second step...
 ```
 
-当用户输入包含 triggers 中的关键词时，该 Skill 会被自动 JIT 注入到 LLM 上下文中。
+When input matches the configured triggers, the skill is activated by SkillRuntime and injected into the current context.
 
-## 项目结构
+## Runtime Kernel API
 
+```ts
+import {
+  StateEngine,
+  SkillRuntime,
+  ContextManager,
+  AcceptanceEngine,
+  SkillLoader,
+} from "agent-v8-runtime";
+
+const loader = new SkillLoader("./skills");
+const state = new StateEngine().analyze("npm test failed", loader.getRegistry());
+const skills = new SkillRuntime(loader).activateForState(state);
+const context = new ContextManager({ maxHotMessages: 6 });
+const acceptance = new AcceptanceEngine();
 ```
+
+## Project Structure
+
+```text
 src/
-├── cli.ts                  # CLI 入口                    [Pro]
-├── index.ts                # 编程 API 导出               [MIT]
-├── types.ts                # 类型定义                    [MIT]
+├── cli.ts
+├── index.ts
+├── types.ts
 ├── engine/
-│   ├── V8Runtime.ts        # 核心闭环引擎                [Pro]
-│   ├── SkillLoader.ts      # JIT 技能装载器              [MIT]
-│   ├── LlmAdapter.ts       # LLM 适配层                  [Pro]
-│   └── EventBus.ts         # 事件总线                    [MIT]
+│   ├── V8Runtime.ts
+│   ├── SkillLoader.ts
+│   ├── LlmAdapter.ts
+│   └── EventBus.ts
+├── runtime/
+│   ├── StateEngine.ts
+│   ├── SkillRuntime.ts
+│   ├── ContextManager.ts
+│   └── AcceptanceEngine.ts
 ├── middleware/
-│   └── V8Middleware.ts     # 框架集成中间件              [MIT]
+│   └── V8Middleware.ts
 ├── integrations/
-│   ├── adapter.ts          # 通用框架适配器              [Pro]
-│   ├── hermes.ts           # Hermes 集成示例             [Pro]
-│   └── langchain.ts        # LangChain/LangGraph 适配   [Pro]
+│   ├── adapter.ts
+│   ├── hermes.ts
+│   └── langchain.ts
 ├── tools/
-│   └── FileExecutor.ts     # 执行沙箱                    [MIT]
+│   └── FileExecutor.ts
 └── utils/
-    ├── ConfigLoader.ts     # 配置加载                    [MIT]
-    └── Logger.ts           # 结构化日志                  [MIT]
-skills/                     # 基础技能库                  [MIT]
+    ├── ConfigLoader.ts
+    └── Logger.ts
+skills/
 ```
 
 ## Open Source vs Pro
 
-| 功能 | Open Source (MIT) | Pro |
-|------|:-:|:-:|
-| JIT Skill 装载器 | ✅ | ✅ |
-| 中间件接口 | ✅ | ✅ |
-| 事件系统 | ✅ | ✅ |
-| 基础 Skill 库 | ✅ | ✅ |
-| 闭环执行引擎 | — | ✅ |
-| 真实 LLM 适配 | — | ✅ |
-| 框架集成适配器 | — | ✅ |
-| CLI 工具 | — | ✅ |
-| 高级 Skill 库 | — | ✅ |
-| 智能 Context GC | — | ✅ |
+| Feature | Open Source (MIT) | Pro |
+|---------|:-:|:-:|
+| StateEngine | ✅ | ✅ |
+| SkillRuntime | ✅ | ✅ |
+| ContextManager | ✅ | ✅ |
+| AcceptanceEngine | ✅ | ✅ |
+| SkillLoader | ✅ | ✅ |
+| Middleware interface | ✅ | ✅ |
+| Event system | ✅ | ✅ |
+| Base skill library | ✅ | ✅ |
+| Closed-loop execution engine | — | ✅ |
+| Real LLM adapters | — | ✅ |
+| Framework integration adapters | — | ✅ |
+| CLI tooling | — | ✅ |
+| Advanced skill packs | — | ✅ |
 
-开源部分使用 MIT 协议，Pro 部分源码可查看但商用需授权。详见 [LICENSE](./LICENSE)。
+The open-source layer is MIT licensed. Pro source is visible but requires a separate commercial license for business use. See [LICENSE](./LICENSE).
 
-## 运行测试
+## Testing
 
 ```bash
 npm run test:build

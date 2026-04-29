@@ -7,14 +7,21 @@ import * as fs from "fs";
 
 const TEST_WORK_DIR = path.join(__dirname, "../../.test-sandbox");
 
-function getConfig(): RuntimeConfig {
+function getConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
+  const { llm: llmOverrides, ...restOverrides } = overrides;
+
   return {
-    llm: { provider: "mock" },
+    llm: {
+      provider: "mock",
+      ...(llmOverrides || {}),
+    },
     maxContextRounds: 10,
     maxRetries: 10,
+    maxHotMessages: 8,
     workDir: TEST_WORK_DIR,
-    logLevel: "warn", // quiet during tests
+    logLevel: "warn",
     skillsPath: path.join(__dirname, "../../skills"),
+    ...restOverrides,
   };
 }
 
@@ -59,8 +66,29 @@ describe("V8Runtime", () => {
     engine.events.on("skill:loaded", () => { skillsLoaded = true; });
 
     await engine.run("创建一个 JS 项目并跑通测试");
-    // Mock scenario includes a test failure which triggers skill loading
     assert.ok(skillsLoaded, "skill:loaded event should fire during debug round");
+  });
+
+  it("should emit acceptance:checked events", async () => {
+    cleanup();
+    const engine = new V8Runtime(getConfig());
+
+    let acceptanceChecks = 0;
+    engine.events.on("acceptance:checked", () => { acceptanceChecks++; });
+
+    await engine.run("创建一个 JS 项目并跑通测试");
+    assert.ok(acceptanceChecks >= 1, "acceptance:checked should fire");
+  });
+
+  it("should compact context when hot window is small", async () => {
+    cleanup();
+    const engine = new V8Runtime(getConfig({ maxHotMessages: 3 }));
+
+    let compacted = false;
+    engine.events.on("context:compacted", () => { compacted = true; });
+
+    await engine.run("创建一个 JS 项目并跑通测试");
+    assert.ok(compacted, "context:compacted should fire when hot window is small");
   });
 
   it("should actually create files in workDir", async () => {

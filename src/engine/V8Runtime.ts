@@ -1,8 +1,12 @@
-import { Message, ASTState, Skill, RuntimeConfig, LlmResponse, Action, ActionResult } from "../types";
+import { ASTState, Skill, RuntimeConfig, LlmResponse, Action, ActionResult, AcceptanceResult } from "../types";
 import { SkillLoader } from "./SkillLoader";
 import { LlmAdapter } from "./LlmAdapter";
 import { FileExecutor } from "../tools/FileExecutor";
 import { EventBus } from "./EventBus";
+import { StateEngine } from "../runtime/StateEngine";
+import { SkillRuntime } from "../runtime/SkillRuntime";
+import { ContextManager } from "../runtime/ContextManager";
+import { AcceptanceEngine } from "../runtime/AcceptanceEngine";
 import { getLogger } from "../utils/Logger";
 
 /**
@@ -10,13 +14,16 @@ import { getLogger } from "../utils/Logger";
  *
  * 闭环 Event Loop：
  *   输入 → 状态解析 → JIT Skill 注入 → LLM 推理 → 执行动作
- *   → 结果回流 → 继续/完成
+ *   → 结果回流 → 验收 → 继续/完成
  */
 export class V8Runtime {
-  private contextMemory: Message[] = [];
   private skillLoader: SkillLoader;
+  private skillRuntime: SkillRuntime;
+  private contextManager: ContextManager;
+  private acceptanceEngine: AcceptanceEngine;
   private llm: LlmAdapter;
   private executor: FileExecutor;
+  private stateEngine: StateEngine;
   private config: RuntimeConfig;
   private roundCount: number = 0;
   public events: EventBus;
@@ -26,8 +33,15 @@ export class V8Runtime {
     this.config = config;
     this.events = new EventBus();
     this.skillLoader = new SkillLoader(config.skillsPath);
+    this.skillRuntime = new SkillRuntime(this.skillLoader);
+    this.contextManager = new ContextManager({ maxHotMessages: config.maxHotMessages || config.maxContextRounds * 2 });
+    this.acceptanceEngine = new AcceptanceEngine();
     this.llm = new LlmAdapter(config.llm);
     this.executor = new FileExecutor(config.workDir);
+    this.stateEngine = new StateEngine();
+    if (config.logLevel) {
+      this.log.setLevel(config.logLevel);
+    }
   }
 
   /**
@@ -40,9 +54,8 @@ export class V8Runtime {
 
     this.events.emit("task:start", {});
 
-    // 系统 prompt
     const systemPrompt = this.config.systemPrompt || this.buildSystemPrompt();
-    this.contextMemory.push({ role: "system", content: systemPrompt });
+    this.contextManager.addMessage({ role: "system", content: systemPrompt });
 
     let currentInput = userInput;
     let retries = 0;
@@ -56,28 +69,27 @@ export class V8Runtime {
       this.log.info("Engine", `Round #${this.roundCount} (${retries}/${this.config.maxRetries})`);
       this.events.emit("round:start", { round: this.roundCount, retries });
 
-      // 1. 状态解析 + JIT
-      const state = this.skillLoader.analyzeState(currentInput);
+      const state = this.stateEngine.analyze(currentInput, this.skillLoader.getRegistry());
       this.log.info("Parser", `意图: ${state.intent}`);
 
-      const skills = this.skillLoader.loadSkills(state.requiredSkillKeys);
+      const skills = this.skillRuntime.activateForState(state);
       if (skills.length > 0) {
         this.events.emit("skill:loaded", { skills, state });
+        this.events.emit("skill:activated", { skills, state });
       }
 
-      // 2. GC
-      if (this.contextMemory.length > this.config.maxContextRounds * 2) {
-        await this.runContextGC();
+      if (this.contextManager.shouldCompact()) {
+        this.runContextGC();
       }
 
-      // 3. 组装 prompt + 调用 LLM
       const prompt = this.buildPrompt(currentInput, state, skills);
-      this.contextMemory.push({ role: "user", content: prompt });
+      this.contextManager.addMessage({ role: "user", content: prompt });
+      const llmMessages = this.contextManager.buildMessages();
 
-      this.log.info("LLM", `上下文 ${this.contextMemory.length} 条, ${skills.length} 个技能`);
+      this.log.info("LLM", `上下文 ${llmMessages.length} 条, ${skills.length} 个技能`);
 
       try {
-        lastResponse = await this.llm.call(this.contextMemory);
+        lastResponse = await this.llm.call(llmMessages);
       } catch (err) {
         this.log.error("LLM", `调用失败: ${(err as Error).message}`);
         this.events.emit("task:failed", { error: (err as Error).message });
@@ -85,23 +97,26 @@ export class V8Runtime {
       }
 
       this.log.info("LLM", `思考: ${lastResponse.thinking}`);
-      this.contextMemory.push({ role: "assistant", content: JSON.stringify(lastResponse) });
+      this.contextManager.addMessage({ role: "assistant", content: JSON.stringify(lastResponse) });
 
-      // 4. 执行动作
       const results = this.executeActions(lastResponse.actions);
       this.events.emit("round:end", { round: this.roundCount, response: lastResponse });
 
-      // 5. 完成？
-      if (lastResponse.done) {
+      const acceptance = this.acceptanceEngine.evaluate(state, lastResponse, results);
+      this.events.emit("acceptance:checked", { round: this.roundCount, acceptance });
+      for (const key of state.requiredSkillKeys) {
+        this.skillRuntime.recordFeedback(key, acceptance.passed);
+      }
+
+      if (acceptance.done) {
         this.log.info("Engine", `${"=".repeat(60)}`);
         this.log.info("Engine", `✅ 任务完成！共 ${this.roundCount} 轮`);
         this.log.info("Engine", `${"=".repeat(60)}`);
-        this.events.emit("task:complete", { round: this.roundCount });
+        this.events.emit("task:complete", { round: this.roundCount, acceptance });
         return { success: true, rounds: this.roundCount, lastResponse };
       }
 
-      // 6. 结果回流
-      currentInput = this.formatExecResults(results);
+      currentInput = this.formatExecResults(results, acceptance);
       this.log.debug("Engine", `结果回流，进入下一轮`);
     }
 
@@ -118,7 +133,7 @@ export class V8Runtime {
       "1. 先理解任务，拆分为可执行的步骤",
       "2. 每轮执行 1-3 个动作，不要一次做太多",
       "3. 执行后检查结果，如果失败则分析原因并修复",
-      "4. 所有步骤完成且验证通过后，设置 done=true",
+      "4. 只有通过验收后，才能设置 done=true",
     ].join("\n");
   }
 
@@ -179,10 +194,14 @@ export class V8Runtime {
     return results;
   }
 
-  private formatExecResults(results: ActionResult[]): string {
+  private formatExecResults(results: ActionResult[], acceptance: AcceptanceResult): string {
     const lines = ["[执行结果反馈]"];
     for (const r of results) {
       lines.push(`- [${r.success ? "SUCCESS" : "FAILED"}] ${r.action.type}: ${r.result}`);
+    }
+    lines.push(`[验收结果] ${acceptance.passed ? "PASSED" : "FAILED"}`);
+    for (const reason of acceptance.reasons) {
+      lines.push(`- ${reason}`);
     }
     return lines.join("\n");
   }
@@ -198,49 +217,36 @@ export class V8Runtime {
       prompt += `\n### [End JIT] ###\n\n`;
     }
 
-    prompt += `[执行状态: ${state.intent}]\n`;
+    prompt += `[执行状态: ${state.intent}/${state.phase}]\n`;
     if (state.errorLog) {
       prompt += `[错误日志]\n${state.errorLog}\n\n`;
+    }
+    if (state.failureType) {
+      prompt += `[失败类型]\n${state.failureType}\n\n`;
+    }
+    if (state.taskSignals.length > 0) {
+      prompt += `[任务信号]\n${state.taskSignals.join(", ")}\n\n`;
     }
     prompt += `[任务/反馈]\n${input}`;
     return prompt;
   }
 
-  private async runContextGC(): Promise<void> {
-    this.log.info("GC", `压缩上下文... (${this.contextMemory.length} 条)`);
+  private runContextGC(): void {
+    this.log.info("GC", `压缩上下文... (${this.contextManager.getTotalMessages()} 条)`);
     this.events.emit("gc:run", {});
-
-    const toKeep = this.contextMemory.slice(-4);
-
-    // 如果有真实 LLM，可以用它做摘要
-    let summaryText: string;
-    if (this.config.llm.provider !== "mock") {
-      try {
-        const toCompress = this.contextMemory.slice(0, -4);
-        const summaryPrompt: Message[] = [
-          { role: "system", content: "请用 3-5 句话总结以下对话的关键信息和已完成的操作。只输出摘要文本。" },
-          { role: "user", content: toCompress.map((m) => `[${m.role}] ${m.content.slice(0, 500)}`).join("\n\n") },
-        ];
-        const summaryResp = await this.llm.call(summaryPrompt);
-        summaryText = `[Context GC Summary] ${summaryResp.thinking}`;
-      } catch {
-        summaryText = `[Context GC Summary] 前 ${this.contextMemory.length - 4} 条已压缩。执行了 ${this.roundCount} 轮。`;
-      }
-    } else {
-      summaryText = `[Context GC Summary] 前 ${this.contextMemory.length - 4} 条已压缩。执行了 ${this.roundCount} 轮。`;
-    }
-
-    this.contextMemory = [{ role: "system", content: summaryText }, ...toKeep];
-    this.log.info("GC", `完成，剩余 ${this.contextMemory.length} 条`);
+    const snapshot = this.contextManager.compact();
+    this.events.emit("context:compacted", { round: this.roundCount, summary: snapshot.summary });
+    this.log.info("GC", `完成，剩余 ${snapshot.hotMessages.length} 条热上下文`);
   }
 
   public getContextLength(): number {
-    return this.contextMemory.length;
+    return this.contextManager.getTotalMessages();
   }
 
   public reset(): void {
-    this.contextMemory = [];
+    this.contextManager.reset();
     this.roundCount = 0;
+    this.skillRuntime.reset();
     this.skillLoader.clearCache();
   }
 }
