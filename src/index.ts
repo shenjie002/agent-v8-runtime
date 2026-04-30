@@ -27,6 +27,10 @@ export { createAdapter } from "./integrations/adapter";
 export type { AgentFrameworkAdapter } from "./integrations/adapter";
 export { V8CallbackHandler, createV8GraphNodes, createPromptEnhancer } from "./integrations/langchain";
 
+// Sidecar server (for Python / non-TS hosts)
+export { createSidecarApp, normalizeMessages } from "./server/sidecar";
+export type { SidecarApp, SidecarConfig, SidecarResponse } from "./server/sidecar";
+
 // Utils
 export { loadConfig } from "./utils/ConfigLoader";
 export { getLogger, Logger } from "./utils/Logger";
