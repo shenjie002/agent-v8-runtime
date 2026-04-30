@@ -42,6 +42,25 @@ cd agent-v8-runtime
 npm install && npm run build
 ```
 
+## 给 Agent / OpenClaw / Hermes 的入口
+
+如果这份 README 是被另一个 Agent 读取的，先看这几个文件：
+
+```text
+docs/agent-usage.zh-CN.md                 # 给 Agent 的详细执行说明
+src/examples/openclaw-integration.ts      # OpenClaw / TS Agent 最小接入样例
+examples/hermes-sidecar-client.py         # Hermes / Python sidecar 客户端样例
+docs/integration-openclaw.zh-CN.md        # OpenClaw 接入文档
+docs/integration-hermes.zh-CN.md          # Hermes 接入文档
+src/server/sidecar.ts                     # 给 Hermes/Python 的 HTTP sidecar
+```
+
+一句话原则：
+
+- OpenClaw / TS Agent：优先用 `createAdapter()` 直接接入
+- Hermes / Python Agent：优先启动 `sidecar.ts`，通过 HTTP 接入
+- 不要把本项目误解成普通 markdown skill；它是 runtime layer
+
 ## 这个项目怎么用
 
 这个项目有 3 种典型用法。

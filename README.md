@@ -42,6 +42,25 @@ cd agent-v8-runtime
 npm install && npm run build
 ```
 
+## Entry Points for Agents / OpenClaw / Hermes
+
+If this README is being read by another agent, start here:
+
+```text
+docs/agent-usage.zh-CN.md                 # detailed execution guide for agents
+src/examples/openclaw-integration.ts      # minimal OpenClaw / TS agent integration example
+examples/hermes-sidecar-client.py         # minimal Hermes / Python sidecar client example
+docs/integration-openclaw.zh-CN.md        # OpenClaw integration guide
+docs/integration-hermes.zh-CN.md          # Hermes integration guide
+src/server/sidecar.ts                     # HTTP sidecar for Hermes / Python hosts
+```
+
+One-line rule:
+
+- OpenClaw / TS hosts: prefer direct integration via `createAdapter()`
+- Hermes / Python hosts: prefer the Node sidecar via `src/server/sidecar.ts`
+- Do not treat this project as a plain markdown skill; it is a runtime layer
+
 ## How to Use This Project
 
 There are 3 common ways to use Agent V8 Runtime.
